@@ -168,6 +168,21 @@ export function statusTone(status) {
   return STATUS_TONE[status] || 'weekend';
 }
 
+/** Prefer the completed row when a day was saved twice. The sheet updates the first row and a later duplicate was winning on refresh. */
+export function chooseAttendanceRecord(rows) {
+  const list = (rows || []).filter((row) => row?.date);
+  if (!list.length) return null;
+  return list.reduce((best, row) => (attendanceRank(row) > attendanceRank(best) ? row : best));
+}
+
+function attendanceRank(record) {
+  let score = 0;
+  if (record.checkIn && record.checkOut) score += 4;
+  else if (record.checkIn) score += 1;
+  if (record.status && record.status !== 'Checked In') score += 2;
+  return score;
+}
+
 export function calendarCells(year, month) {
   const firstWeekday = new Date(year, month - 1, 1).getDay();
   const count = getDaysInMonth(year, month);

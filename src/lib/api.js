@@ -10,9 +10,10 @@ import {
   saveSettings,
   saveShifts,
   setLastSync,
-  setSyncQueue,
+  unqueueSync,
 } from './storage';
 import { applyTheme } from './theme';
+import { chooseAttendanceRecord } from './utils';
 
 export function apiEnabled() {
   return Boolean(CONFIG.API_URL && String(CONFIG.API_URL).trim());
@@ -52,15 +53,29 @@ export async function request(action, payload = {}, method = 'GET') {
   return parseResponse(response);
 }
 
-export async function pushRecord(record) {
-  if (!apiEnabled() || !record) return;
+const pushes = new Map();
+
+async function sendRecord(record) {
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  enqueueSync({ type: 'save_record', record, token });
   try {
     await request('save_record', { record }, 'POST');
+    unqueueSync(record.date, token);
     setLastSync(Date.now());
   } catch (error) {
     console.warn('Push record failed:', error);
-    enqueueSync({ type: 'save_record', record });
   }
+}
+
+export function pushRecord(record) {
+  if (!apiEnabled() || !record?.date) return Promise.resolve();
+  const prior = pushes.get(record.date) || Promise.resolve();
+  const run = prior.then(() => sendRecord(record), () => sendRecord(record));
+  pushes.set(record.date, run);
+  run.finally(() => {
+    if (pushes.get(record.date) === run) pushes.delete(record.date);
+  });
+  return run;
 }
 
 export async function pushSettings(settings = getSettings(), shifts = getShifts()) {
@@ -78,21 +93,11 @@ export async function flushQueue() {
   const queue = getSyncQueue();
   if (!queue.length) return;
 
-  const remaining = [];
   for (const item of queue) {
-    try {
-      if (item.record) {
-        await request('save_record', { record: item.record }, 'POST');
-      } else if (item.dateKey) {
-        const record = getRecord(item.dateKey);
-        if (record) await request('save_record', { record }, 'POST');
-      }
-    } catch (error) {
-      console.warn('Queued sync failed:', error);
-      remaining.push(item);
-    }
+    const dateKey = item.record?.date || item.dateKey;
+    const record = (dateKey && getRecord(dateKey)) || item.record;
+    if (record) await pushRecord(record);
   }
-  setSyncQueue(remaining);
 }
 
 function applyRemoteSettings(settingsData) {
@@ -128,19 +133,24 @@ export async function syncNow() {
 
   applyRemoteSettings(settingsData);
 
-  const remoteMap = {};
+  const grouped = {};
   (attendanceData?.records || []).forEach((record) => {
-    if (record?.date) remoteMap[record.date] = record;
+    if (!record?.date) return;
+    (grouped[record.date] ||= []).push(record);
+  });
+  const remoteMap = {};
+  Object.entries(grouped).forEach(([date, rows]) => {
+    remoteMap[date] = chooseAttendanceRecord(rows);
   });
 
   const local = getAttendance();
-  const merged = { ...local, ...remoteMap };
-  getSyncQueue().forEach((item) => {
-    if (item.record?.date) merged[item.record.date] = item.record;
+  const pendingDates = new Set(getSyncQueue().map((item) => item.record?.date).filter(Boolean));
+  const merged = { ...local };
+  Object.entries(remoteMap).forEach(([date, remote]) => {
+    if (!pendingDates.has(date)) merged[date] = remote;
   });
   saveAttendance(merged);
 
-  const pendingDates = new Set(getSyncQueue().map((item) => item.record?.date).filter(Boolean));
   const onlyLocal = Object.keys(local).filter((key) => !remoteMap[key] && !pendingDates.has(key));
   for (const key of onlyLocal) {
     if (local[key]) await pushRecord(local[key]);

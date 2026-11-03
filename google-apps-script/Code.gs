@@ -154,38 +154,73 @@ function getAllAttendance() {
   const sheet = SpreadsheetApp.getActive().getSheetByName(SHEETS.ATTENDANCE);
   if (!sheet || sheet.getLastRow() < 2) return [];
   const rows = rangeRect(sheet, 2, 1, sheet.getLastRow(), ATTENDANCE_HEADERS.length).getValues();
-  return rows
-    .filter(function (r) { return r[2]; })
-    .map(rowToRecord);
+  const chosen = {};
+  const order = [];
+  rows.filter(function (r) { return r[2]; }).forEach(function (row) {
+    const record = rowToRecord(row);
+    if (!chosen[record.date]) {
+      chosen[record.date] = record;
+      order.push(record.date);
+      return;
+    }
+    if (recordScore(record) > recordScore(chosen[record.date])) {
+      chosen[record.date] = record;
+    }
+  });
+  return order.map(function (date) { return chosen[date]; });
+}
+
+function recordScore(record) {
+  var score = 0;
+  if (record.checkIn && record.checkOut) score += 4;
+  else if (record.checkIn) score += 1;
+  if (record.status && record.status !== 'Checked In') score += 2;
+  return score;
 }
 
 function saveRecord(record) {
   if (!record || !record.date) throw new Error('Record must include a date');
 
+  // One save at a time. Two overlapping saves used to both append a row for the same day.
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const saved = writeAttendanceRow(record);
+    SpreadsheetApp.flush();
+    return saved;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function writeAttendanceRow(record) {
   const sheet = SpreadsheetApp.getActive().getSheetByName(SHEETS.ATTENDANCE);
   if (!sheet) throw new Error('Attendance sheet not found. Run setupSheets().');
 
   const dateKey = normalizeDate(record.date);
   const rowData = recordToRow(record, dateKey);
   const lastRow = sheet.getLastRow();
-  let targetRow = -1;
+  const matches = [];
 
   if (lastRow >= 2) {
     const dates = rangeRect(sheet, 2, 3, lastRow, 3).getValues();
     for (var i = 0; i < dates.length; i++) {
-      if (normalizeDate(dates[i][0]) === dateKey) {
-        targetRow = i + 2;
-        break;
-      }
+      if (normalizeDate(dates[i][0]) === dateKey) matches.push(i + 2);
     }
   }
 
-  if (targetRow > 0) {
-    sheet.getRange(targetRow, 1, 1, rowData.length).setValues([rowData]);
+  var targetRow;
+  if (matches.length) {
+    targetRow = matches[0];
+    for (var j = matches.length - 1; j >= 1; j--) sheet.deleteRow(matches[j]);
   } else {
-    sheet.appendRow(rowData);
+    sheet.appendRow(rowData.map(function () { return ''; }));
+    targetRow = sheet.getLastRow();
   }
 
+  const range = sheet.getRange(targetRow, 1, 1, rowData.length);
+  range.setNumberFormats([rowData.map(function () { return '@'; })]);
+  range.setValues([rowData]);
   return rowToRecord(rowData);
 }
 

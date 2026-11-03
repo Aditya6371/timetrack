@@ -101,9 +101,17 @@ export function setSyncQueue(queue) {
 }
 
 export function enqueueSync(action) {
-  const queue = getSyncQueue();
+  const date = action.record?.date;
+  const queue = getSyncQueue().filter((item) => item.record?.date !== date);
   queue.push({ ...action, ts: Date.now() });
   setSyncQueue(queue);
+}
+
+export function unqueueSync(dateKey, token) {
+  setSyncQueue(getSyncQueue().filter((item) => {
+    if (item.record?.date !== dateKey) return true;
+    return token != null && item.token !== token;
+  }));
 }
 
 export function setLastSync(timestamp) {
