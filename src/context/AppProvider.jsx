@@ -125,18 +125,18 @@ export function AppProvider({ children }) {
     apiEnabled: apiEnabled(),
     reload,
     runSync,
-    checkIn(dateKey) {
-      const record = checkInRecord(dateKey);
+    async checkIn(dateKey) {
+      const record = await checkInRecord(dateKey);
       reload();
       return record;
     },
-    checkOut(dateKey) {
-      const record = checkOutRecord(dateKey);
+    async checkOut(dateKey) {
+      const record = await checkOutRecord(dateKey);
       reload();
       return record;
     },
-    updateRecord(dateKey, updates) {
-      const record = updateAttendanceRecord(dateKey, updates);
+    async updateRecord(dateKey, updates) {
+      const record = await updateAttendanceRecord(dateKey, updates);
       reload();
       return record;
     },

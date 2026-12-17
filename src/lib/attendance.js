@@ -73,7 +73,12 @@ export function buildRecord(dateKey, partial = {}) {
 
 function persist(dateKey, record) {
   saveRecord(dateKey, record);
-  pushRecord(record);
+  return record;
+}
+
+async function persistAndUpload(dateKey, record) {
+  saveRecord(dateKey, record);
+  await pushRecord(record);
   return record;
 }
 
@@ -86,7 +91,7 @@ export function checkIn(dateKey = todayKey()) {
   if (existing?.checkIn && !existing?.checkOut) throw new Error('You are already checked in');
   if (existing?.checkOut) throw new Error('Today is already complete');
 
-  return persist(dateKey, buildRecord(dateKey, {
+  return persistAndUpload(dateKey, buildRecord(dateKey, {
     checkIn: new Date().toISOString(),
     status: 'Checked In',
   }));
@@ -97,7 +102,7 @@ export function checkOut(dateKey = todayKey()) {
   if (!existing?.checkIn) throw new Error('Check in before checking out');
   if (existing.checkOut) throw new Error('You are already checked out');
 
-  return persist(dateKey, buildRecord(dateKey, {
+  return persistAndUpload(dateKey, buildRecord(dateKey, {
     checkOut: new Date().toISOString(),
   }));
 }
@@ -137,7 +142,7 @@ export function updateRecord(dateKey, updates) {
     record.manualPayable = true;
   }
 
-  return persist(dateKey, record);
+  return persistAndUpload(dateKey, record);
 }
 
 export function recordsForMonth(attendance, year, month) {

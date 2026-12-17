@@ -95,7 +95,8 @@ export async function flushQueue() {
 
   for (const item of queue) {
     const dateKey = item.record?.date || item.dateKey;
-    const record = (dateKey && getRecord(dateKey)) || item.record;
+    const current = dateKey ? getRecord(dateKey) : null;
+    const record = chooseAttendanceRecord([item.record, current].filter(Boolean));
     if (record) await pushRecord(record);
   }
 }
@@ -118,8 +119,9 @@ function applyRemoteSettings(settingsData) {
 }
 
 /**
- * Flush pending edits, pull the sheet, then keep any day that exists only on this device.
- * Pending edits that failed to upload are written back so the screen does not lose them.
+ * Upload this device's pending queue, pull the sheet, then treat the sheet as source of truth.
+ * That way a check-in on the phone shows up on the PC after sync (and the other way around).
+ * Days that exist only on this device are uploaded. Failed uploads stay queued and win locally.
  */
 export async function syncNow() {
   if (!apiEnabled()) return 'local';
@@ -144,16 +146,30 @@ export async function syncNow() {
   });
 
   const local = getAttendance();
-  const pendingDates = new Set(getSyncQueue().map((item) => item.record?.date).filter(Boolean));
-  const merged = { ...local };
-  Object.entries(remoteMap).forEach(([date, remote]) => {
-    if (!pendingDates.has(date)) merged[date] = remote;
+  const pendingByDate = new Map();
+  getSyncQueue().forEach((item) => {
+    if (item.record?.date) pendingByDate.set(item.record.date, item.record);
   });
+
+  // Start from the sheet so phone/PC see the same shared attendance.
+  const merged = { ...remoteMap };
+  const pushBack = [];
+
+  Object.entries(local).forEach(([date, localRecord]) => {
+    if (pendingByDate.has(date)) {
+      merged[date] = pendingByDate.get(date);
+      return;
+    }
+    if (!remoteMap[date]) {
+      merged[date] = localRecord;
+      pushBack.push(localRecord);
+    }
+  });
+
   saveAttendance(merged);
 
-  const onlyLocal = Object.keys(local).filter((key) => !remoteMap[key] && !pendingDates.has(key));
-  for (const key of onlyLocal) {
-    if (local[key]) await pushRecord(local[key]);
+  for (const record of pushBack) {
+    await pushRecord(record);
   }
 
   setLastSync(Date.now());

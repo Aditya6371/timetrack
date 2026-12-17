@@ -14,7 +14,7 @@ export function EditAttendanceModal({ dateKey, onClose }) {
   const [comments, setComments] = useState(record?.comments || '');
   const [payable, setPayable] = useState(record?.payableHours ?? settings.defaultPayableHours);
 
-  function save() {
+  async function save() {
     try {
       const updates = {
         checkInTime: checkIn || null,
@@ -24,11 +24,11 @@ export function EditAttendanceModal({ dateKey, onClose }) {
         comments,
       };
       if (settings.payableHoursRule === 'manual') updates.payableHours = Number(payable);
-      updateRecord(dateKey, updates);
+      await updateRecord(dateKey, updates);
       toast('Attendance updated', 'success');
       onClose();
     } catch (error) {
-      toast(error.message, 'error');
+      toast(error.message || 'Could not save attendance', 'error');
     }
   }
 

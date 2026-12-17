@@ -73,6 +73,9 @@ function handleRequest(e, body) {
       case 'save_record':
         result = { record: saveRecord(body.record) };
         break;
+      case 'save_records':
+        result = { records: saveRecords(body.records || []) };
+        break;
       case 'save_settings':
         saveSettings(body.settings);
         if (body.shifts) saveShifts(body.shifts);
@@ -172,9 +175,13 @@ function getAllAttendance() {
 
 function recordScore(record) {
   var score = 0;
-  if (record.checkIn && record.checkOut) score += 4;
-  else if (record.checkIn) score += 1;
-  if (record.status && record.status !== 'Checked In') score += 2;
+  if (record.checkIn && record.checkOut) score += 8;
+  else if (record.checkIn || record.checkOut) score += 4;
+  if (record.status === 'Present' || record.status === 'Work from Home' || record.status === 'Half Day') score += 3;
+  else if (record.status === 'Leave' || record.status === 'Holiday') score += 2;
+  else if (record.status && record.status !== 'Absent' && record.status !== 'Checked In') score += 1;
+  if (record.comments) score += 1;
+  if (Number(record.totalHours) > 0) score += 1;
   return score;
 }
 
@@ -193,35 +200,56 @@ function saveRecord(record) {
   }
 }
 
+function saveRecords(records) {
+  if (!records || !records.length) return [];
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const saved = records.map(function (record) {
+      return writeAttendanceRow(record);
+    });
+    SpreadsheetApp.flush();
+    return saved;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function writeAttendanceRow(record) {
   const sheet = SpreadsheetApp.getActive().getSheetByName(SHEETS.ATTENDANCE);
   if (!sheet) throw new Error('Attendance sheet not found. Run setupSheets().');
 
   const dateKey = normalizeDate(record.date);
+  if (!dateKey) throw new Error('Record date is invalid');
   const rowData = recordToRow(record, dateKey);
   const lastRow = sheet.getLastRow();
-  const matches = [];
+  var targetRow = -1;
 
+  // Update every existing row for this date. Never delete rows.
   if (lastRow >= 2) {
     const dates = rangeRect(sheet, 2, 3, lastRow, 3).getValues();
     for (var i = 0; i < dates.length; i++) {
-      if (normalizeDate(dates[i][0]) === dateKey) matches.push(i + 2);
+      if (normalizeDate(dates[i][0]) !== dateKey) continue;
+      var row = i + 2;
+      if (targetRow < 0) targetRow = row;
+      writeRowValues(sheet, row, rowData);
     }
   }
 
-  var targetRow;
-  if (matches.length) {
-    targetRow = matches[0];
-    for (var j = matches.length - 1; j >= 1; j--) sheet.deleteRow(matches[j]);
-  } else {
-    sheet.appendRow(rowData.map(function () { return ''; }));
-    targetRow = sheet.getLastRow();
+  if (targetRow < 0) {
+    // IMPORTANT: do not append a blank row then call getLastRow().
+    // Blank rows are ignored by getLastRow(), so the write would overwrite the previous day.
+    targetRow = Math.max(sheet.getLastRow() + 1, 2);
+    writeRowValues(sheet, targetRow, rowData);
   }
 
-  const range = sheet.getRange(targetRow, 1, 1, rowData.length);
+  return rowToRecord(rowData);
+}
+
+function writeRowValues(sheet, row, rowData) {
+  const range = sheet.getRange(row, 1, 1, rowData.length);
   range.setNumberFormats([rowData.map(function () { return '@'; })]);
   range.setValues([rowData]);
-  return rowToRecord(rowData);
 }
 
 function recordToRow(record, dateKey) {
@@ -244,8 +272,8 @@ function rowToRecord(r) {
     employeeId: r[0] || '',
     employeeName: r[1] || '',
     date: normalizeDate(r[2]),
-    checkIn: r[3] || null,
-    checkOut: r[4] || null,
+    checkIn: normalizeClockValue(r[3]),
+    checkOut: normalizeClockValue(r[4]),
     totalHours: Number(r[5]) || 0,
     payableHours: Number(r[6]) || 0,
     status: r[7] || '',
@@ -255,16 +283,27 @@ function rowToRecord(r) {
 }
 
 function normalizeDate(val) {
-  if (!val) return '';
+  if (!val && val !== 0) return '';
   if (val instanceof Date) {
+    if (isNaN(val.getTime())) return '';
     return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
   var s = String(val).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  // Keep yyyy-MM-dd as-is. Do not run it through Date parsing — that shifts the day in some timezones.
+  var iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
   var d = new Date(s);
   if (!isNaN(d.getTime())) {
     return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
+  return s;
+}
+
+function normalizeClockValue(val) {
+  if (!val && val !== 0) return null;
+  if (val instanceof Date) return val.toISOString();
+  var s = String(val).trim();
+  if (!s) return null;
   return s;
 }
 

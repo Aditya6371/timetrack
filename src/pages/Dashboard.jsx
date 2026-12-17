@@ -58,17 +58,17 @@ export function Dashboard() {
     workedSeconds = (new Date(record.checkOut) - new Date(record.checkIn)) / 1000;
   }
 
-  function handleAction() {
+  async function handleAction() {
     try {
       if (canCheckIn) {
-        checkIn(today);
+        await checkIn(today);
         toast('Checked in', 'success');
       } else if (canCheckOut) {
-        checkOut(today);
+        await checkOut(today);
         toast('Checked out', 'success');
       }
     } catch (error) {
-      toast(error.message, 'error');
+      toast(error.message || 'Could not sync attendance', 'error');
     }
   }
 

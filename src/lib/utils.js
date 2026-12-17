@@ -168,18 +168,22 @@ export function statusTone(status) {
   return STATUS_TONE[status] || 'weekend';
 }
 
-/** Prefer the completed row when a day was saved twice. The sheet updates the first row and a later duplicate was winning on refresh. */
+/** Prefer the fuller attendance row when the same day exists more than once. */
 export function chooseAttendanceRecord(rows) {
   const list = (rows || []).filter((row) => row?.date);
   if (!list.length) return null;
-  return list.reduce((best, row) => (attendanceRank(row) > attendanceRank(best) ? row : best));
+  return list.reduce((best, row) => (attendanceRank(row) >= attendanceRank(best) ? row : best));
 }
 
 function attendanceRank(record) {
   let score = 0;
-  if (record.checkIn && record.checkOut) score += 4;
-  else if (record.checkIn) score += 1;
-  if (record.status && record.status !== 'Checked In') score += 2;
+  if (record.checkIn && record.checkOut) score += 8;
+  else if (record.checkIn || record.checkOut) score += 4;
+  if (record.status === 'Present' || record.status === 'Work from Home' || record.status === 'Half Day') score += 3;
+  else if (record.status === 'Leave' || record.status === 'Holiday') score += 2;
+  else if (record.status && record.status !== 'Absent' && record.status !== 'Checked In') score += 1;
+  if (record.comments) score += 1;
+  if (Number(record.totalHours) > 0) score += 1;
   return score;
 }
 
