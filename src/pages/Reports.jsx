@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EditAttendanceModal } from '../components/EditAttendanceModal';
 import { Icon } from '../components/Icons';
 import { StatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppProvider';
 import { getFullMonthGrid, getMonthStats } from '../lib/attendance';
-import { downloadTimesheet } from '../lib/export';
+import { downloadMonthlySummary, downloadTimesheet } from '../lib/export';
 import { formatDate, formatHours, formatTime, getMonthName } from '../lib/utils';
 
 export function ReportsPage() {
@@ -14,17 +14,41 @@ export function ReportsPage() {
   const [year, setYear] = useState(now.getFullYear());
   const [editDate, setEditDate] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (menuRef.current && !menuRef.current.contains(event.target)) setMenuOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const rows = getFullMonthGrid(attendance, year, month);
   const stats = getMonthStats(attendance, year, month);
   const years = [];
   for (let value = now.getFullYear() - 2; value <= now.getFullYear() + 1; value += 1) years.push(value);
 
-  async function exportSheet() {
+  async function exportSheet(format) {
+    setMenuOpen(false);
     setExporting(true);
     try {
-      await downloadTimesheet(attendance, year, month);
-      toast('Timesheet downloaded', 'success');
+      if (format === 'summary') {
+        await downloadMonthlySummary(attendance, year, month);
+        toast('Monthly summary downloaded', 'success');
+      } else {
+        await downloadTimesheet(attendance, year, month);
+        toast('Timesheet downloaded', 'success');
+      }
     } catch (error) {
       console.error(error);
       toast('Could not build the Excel file', 'error');
@@ -57,10 +81,31 @@ export function ReportsPage() {
             ))}
           </select>
         </label>
-        <button type="button" className="btn btn-primary" onClick={exportSheet} disabled={exporting}>
-          <Icon name="download" size={18} />
-          {exporting ? 'Preparing…' : 'Download Excel'}
-        </button>
+        <div className="download-menu" ref={menuRef}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setMenuOpen((open) => !open)}
+            disabled={exporting}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+          >
+            <Icon name="download" size={18} />
+            {exporting ? 'Preparing…' : 'Download Excel'}
+          </button>
+          {menuOpen && (
+            <div className="download-popover" role="menu">
+              <button type="button" role="menuitem" className="download-option" onClick={() => exportSheet('standard')}>
+                <strong>Standard format</strong>
+                <span>Detailed log with check-in, check-out &amp; hours</span>
+              </button>
+              <button type="button" role="menuitem" className="download-option" onClick={() => exportSheet('summary')}>
+                <strong>Monthly summary format</strong>
+                <span>Date &amp; status code with summary totals</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="chips">
